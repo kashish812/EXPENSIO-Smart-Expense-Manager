@@ -1,6 +1,8 @@
 'use strict';
 
-const KEY = 'expensio_v1';
+const LEGACY_KEY = 'expensio_v1';
+const PREF_KEY = 'expensio_prefs_';
+const API_BASE_URL = '/api';
 
 const INC = ['Salary', 'Freelancing', 'Business', 'Gift', 'Other'];
 
@@ -62,6 +64,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
     "'": '&#39;'
 }[c]));
 
+let AUTH = { token: null, user: null };
 let S = load();
 let view = 'dashboard';
 
@@ -74,7 +77,7 @@ let F = {
 
 const charts = {};
 
-function load() {
+function load(userId = '') {
     const data = {
         tx: [],
         budget: {
@@ -87,16 +90,228 @@ function load() {
     };
 
     try {
-        return Object.assign(
-            data,
-            JSON.parse(localStorage.getItem(KEY)) || {}
-        );
+        let stored = localStorage.getItem(LEGACY_KEY);
+        if (userId) {
+            stored = localStorage.getItem(PREF_KEY + userId);
+            const legacyOwner = localStorage.getItem('expensio_legacy_owner');
+            if (!stored && (!legacyOwner || legacyOwner === userId)) {
+                stored = localStorage.getItem(LEGACY_KEY);
+                if (stored) localStorage.setItem('expensio_legacy_owner', userId);
+            }
+        }
+        Object.assign(data, JSON.parse(stored) || {});
+        // Transaction records now come only from the signed-in user's API.
+        data.tx = [];
+        return data;
     } catch {
         return data;
     }
 }
 
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => {
+    if (!AUTH.user) return;
+    localStorage.setItem(PREF_KEY + AUTH.user.id, JSON.stringify({
+        budget: S.budget,
+        goals: S.goals,
+        cur: S.cur,
+        theme: S.theme
+    }));
+};
+
+const transactionFromApi = t => ({
+    id: t._id,
+    type: t.type,
+    amt: Number(t.amount),
+    cat: t.category,
+    date: String(t.date || today()).slice(0, 10),
+    method: t.method || '',
+    desc: t.note || t.title || t.category,
+    title: t.title,
+    person: t.person || ''
+});
+
+const transactionToApi = t => ({
+    type: t.type,
+    title: String(t.title || t.desc || t.cat || t.category || '').trim(),
+    amount: Number(t.amt ?? t.amount),
+    category: String(t.cat || t.category || '').trim(),
+    person: t.person || '',
+    method: t.method || '',
+    date: t.date || today(),
+    note: t.desc || t.note || ''
+});
+
+async function apiRequest(path, { method = 'GET', data, auth = true } = {}) {
+    const headers = {};
+    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    if (auth && AUTH.token) headers.Authorization = `Bearer ${AUTH.token}`;
+
+    let response;
+    try {
+        response = await fetch(API_BASE_URL + path, {
+            method,
+            headers,
+            body: data === undefined ? undefined : JSON.stringify(data)
+        });
+    } catch {
+        throw new Error('Could not reach the EXPENSIO server. Check that it is running and the API URL is correct.');
+    }
+
+    let result = {};
+    try {
+        result = await response.json();
+    } catch {
+        // The API normally returns JSON; use a clear fallback for unexpected responses.
+    }
+
+    if (!response.ok) {
+        if (response.status === 401 && auth && AUTH.token) {
+            expireSession();
+        }
+        throw new Error(result.message || `Request failed (${response.status}).`);
+    }
+
+    return result;
+}
+
+async function loadTransactions() {
+    const result = await apiRequest('/transactions/all');
+    S.tx = result.transactions.map(transactionFromApi);
+}
+
+async function migrateLegacyTransactions() {
+    if (localStorage.getItem('expensio_legacy_owner') !== AUTH.user.id) return;
+
+    let legacy;
+    try {
+        legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || '{}');
+    } catch {
+        return;
+    }
+
+    if (!Array.isArray(legacy.tx) || !legacy.tx.length) return;
+
+    const progressKey = `expensio_migration_${AUTH.user.id}`;
+    let migrated = [];
+    try {
+        migrated = JSON.parse(localStorage.getItem(progressKey) || '[]');
+    } catch {
+        migrated = [];
+    }
+    const completed = new Set(migrated);
+
+    for (let i = 0; i < legacy.tx.length; i++) {
+        const transaction = legacy.tx[i];
+        const oldId = String(transaction.id || i);
+        if (completed.has(oldId)) continue;
+        await apiRequest('/transactions/add', {
+            method: 'POST',
+            data: transactionToApi(transaction)
+        });
+        completed.add(oldId);
+        localStorage.setItem(progressKey, JSON.stringify([...completed]));
+    }
+
+    delete legacy.tx;
+    localStorage.setItem(LEGACY_KEY, JSON.stringify(legacy));
+    localStorage.removeItem(progressKey);
+    toast('Saved browser transactions were moved to your account.');
+}
+
+function setAuthTab(tab) {
+    const login = tab === 'login';
+    $('#login-form').hidden = !login;
+    $('#register-form').hidden = login;
+    document.querySelectorAll('[data-auth-tab]').forEach(button => {
+        button.classList.toggle('active', button.dataset.authTab === tab);
+    });
+    $('#login-error').textContent = '';
+    $('#register-error').textContent = '';
+}
+
+function showAuth(message = '') {
+    document.body.classList.add('auth-mode');
+    document.body.dataset.theme = S.theme;
+    $('#auth-screen').hidden = false;
+    if (message) {
+        $('#login-error').textContent = message;
+        $('#register-error').textContent = message;
+    }
+}
+
+function showApp() {
+    document.body.classList.remove('auth-mode');
+    $('#auth-screen').hidden = true;
+    $('#user-label').textContent = AUTH.user?.name || '';
+}
+
+function expireSession() {
+    AUTH = { token: null, user: null };
+    S = load();
+    showAuth('Your session expired. Please sign in again.');
+    toast('Your session expired. Please sign in again.', 'warn');
+}
+
+function logout() {
+    AUTH = { token: null, user: null };
+    S = load();
+    setAuthTab('login');
+    showAuth('You have been logged out.');
+    toast('Logged out');
+}
+
+async function submitAuth(event, mode) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const errorElement = $(`#${mode}-error`);
+    const button = formElement.querySelector('[type="submit"]');
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = mode === 'login' ? 'Signing in…' : 'Creating account…';
+    errorElement.textContent = '';
+
+    try {
+        const data = Object.fromEntries(new FormData(formElement));
+        const result = await apiRequest(`/auth/${mode}`, {
+            method: 'POST',
+            data,
+            auth: false
+        });
+
+        AUTH = { token: result.token, user: result.user };
+        S = load(AUTH.user.id);
+        save();
+        showApp();
+        $('#view').innerHTML = '<div class="loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Loading your transactions…</div>';
+
+        try {
+            await migrateLegacyTransactions();
+        } catch (error) {
+            toast('Some saved browser transactions could not be moved: ' + error.message, 'error');
+        }
+
+        try {
+            await loadTransactions();
+            render();
+            toast(mode === 'login' ? 'Welcome back' : 'Account created');
+        } catch (error) {
+            if (AUTH.token) {
+                $('#view').innerHTML = `<div class="glass"><p>${esc(error.message)}</p><button class="btn pri" data-act="reload">Try again</button></div>`;
+            }
+        }
+    } catch (error) {
+        errorElement.textContent = error.message;
+    } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+    }
+}
+
+document.querySelectorAll('[data-auth-tab]').forEach(button => {
+    button.addEventListener('click', () => setAuthTab(button.dataset.authTab));
+});
+$('#login-form').addEventListener('submit', event => submitAuth(event, 'login'));
+$('#register-form').addEventListener('submit', event => submitAuth(event, 'register'));
 
 const money = n => {
     return (n < 0 ? '-' : '') +
@@ -197,7 +412,7 @@ function confirmBox(msg, fn) {
 
     $('#yes').onclick = () => {
         closeModal();
-        fn();
+        Promise.resolve().then(fn).catch(error => toast(error.message, 'error'));
     };
 }
 
@@ -219,7 +434,7 @@ function form(title, fields, onSave) {
                 name="${f.k}"
                 type="${f.type || 'text'}"
                 value="${esc(f.val ?? '')}"
-                ${f.type === 'number' ? 'step="0.01" min="0"' : ''}
+                ${f.type === 'number' ? `step="0.01" min="${f.zero ? 0 : 1}"` : ''}
             >
         `;
     };
@@ -246,7 +461,7 @@ function form(title, fields, onSave) {
         </form>
     `);
 
-    $('#f').onsubmit = e => {
+    $('#f').onsubmit = async e => {
         e.preventDefault();
 
         const v = Object.fromEntries(new FormData(e.target));
@@ -275,8 +490,23 @@ function form(title, fields, onSave) {
             }
         }
 
-        closeModal();
-        onSave(v);
+        const submitButton = e.submitter;
+        const errorElement = $('#err');
+        if (submitButton) {
+            submitButton.disabled = true;
+            submitButton.textContent = 'Saving…';
+        }
+
+        try {
+            await onSave(v);
+            closeModal();
+        } catch (error) {
+            errorElement.textContent = error.message || 'Could not save. Please try again.';
+            if (submitButton) {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Save';
+            }
+        }
     };
 }
 
@@ -321,56 +551,57 @@ function txForm(type, id) {
         }
     ];
 
-    form((old ? 'Edit ' : 'Add ') + type, fields, v => {
-
+    form((old ? 'Edit ' : 'Add ') + type, fields, async v => {
+        const payload = transactionToApi({ type, ...v });
         if (old) {
-            Object.assign(old, v);
+            await apiRequest(`/transactions/${encodeURIComponent(id)}`, {
+                method: 'PUT',
+                data: payload
+            });
         } else {
-            S.tx.push({
-                id: uid(),
-                type,
-                ...v
+            await apiRequest('/transactions/add', {
+                method: 'POST',
+                data: payload
             });
         }
 
-        save();
+        await loadTransactions();
         render();
+        toast(type[0].toUpperCase() + type.slice(1) + (old ? ' updated' : ' added'));
 
-        toast(
-            type[0].toUpperCase() +
-            type.slice(1) +
-            (old ? ' updated' : ' added')
-        );
-
-        if (type === 'expense') {
-            budgetAlert(v.cat);
-        }
+        if (type === 'expense') budgetAlert(v.cat);
     });
 }
 
 function budgetAlert(cat) {
-
-    const m = mKey();
-    const mb = S.budget.monthly;
     const cb = S.budget.cats[cat];
+    const monthly = monthlyBudgetStatus();
+    if (monthly) toast(monthly.message, monthly.over ? 'error' : 'warn');
 
-    const check = (label, spent, limit) => {
-
-        if (!limit) return;
-
-        const p = spent / limit * 100;
-
-        if (p >= 100) {
-            toast(`${label} budget exceeded (${p.toFixed(0)}%)`, 'error');
-        } else if (p >= 80) {
-            toast(`${label} budget at ${p.toFixed(0)}%`, 'warn');
-        }
-    };
-
-    check('Monthly', sum('expense', inMonth(m)), mb);
-    check(cat, byCat(m)[cat] || 0, cb);
+    const spent = byCat(mKey())[cat] || 0;
+    if (cb) {
+        const percent = spent / cb * 100;
+        if (percent >= 100) toast(`${cat} budget exceeded: ${percent.toFixed(0)}% used`, 'error');
+        else if (percent >= 80) toast(`${cat} budget warning: ${percent.toFixed(0)}% used`, 'warn');
+    }
 }
 
+function monthlyBudgetStatus() {
+    const budget = Number(S.budget.monthly);
+    if (!(budget > 0)) return null;
+
+    const spent = sum('expense', inMonth(mKey()));
+    const percent = spent / budget * 100;
+    if (percent < 80) return null;
+
+    const over = percent >= 100;
+    return {
+        over,
+        message: over
+            ? `Monthly budget exceeded: ${percent.toFixed(0)}% used`
+            : `Monthly budget warning: ${percent.toFixed(0)}% used`
+    };
+}
 function txRow(t, actions = true) {
 
     return `
@@ -511,8 +742,16 @@ const R = {
 
         const mi = sum('income', inMonth(m));
         const me = sum('expense', inMonth(m));
+        const monthlyAlert = monthlyBudgetStatus();
 
         return `
+            ${monthlyAlert ? `
+                <div class="alert ${monthlyAlert.over ? 'over' : ''}" role="status">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    ${monthlyAlert.message}
+                </div>
+            ` : ''}
+
             <div class="grid g4">
                 ${stat('Total Balance', t.bal, 'bal')}
                 ${stat('Total Income', t.i)}
@@ -624,16 +863,9 @@ const R = {
         const sp = byCat(m);
         const ms = sum('expense', inMonth(m));
         const mb = S.budget.monthly;
-
         const warns = [];
-
-        if (mb && ms >= mb * 0.8) {
-            warns.push([
-                ms >= mb,
-                `Monthly spending is at ${(ms / mb * 100).toFixed(0)}% of budget`
-            ]);
-        }
-
+        const monthly = monthlyBudgetStatus();
+        if (monthly) warns.push([monthly.over, monthly.message]);
         EXP.forEach(c => {
             const b = S.budget.cats[c];
 
@@ -1114,36 +1346,20 @@ function render() {
     drawCharts();
 }
 
-function demo() {
-
-    const r = n => Math.round(n);
+async function demo() {
+    const samples = [];
     const now = new Date();
 
     for (let m = 2; m >= 0; m--) {
-
-        const d = i => new Date(
+        const d = day => new Date(
             now.getFullYear(),
             now.getMonth() - m,
-            i
+            day
         ).toLocaleDateString('en-CA');
 
-        S.tx.push(
-            {
-                id: uid(),
-                type: 'income',
-                cat: 'Salary',
-                amt: 50000,
-                date: d(1),
-                desc: 'Monthly salary'
-            },
-            {
-                id: uid(),
-                type: 'income',
-                cat: 'Freelancing',
-                amt: 8000 + m * 1500,
-                date: d(12),
-                desc: 'Design project'
-            }
+        samples.push(
+            { type: 'income', cat: 'Salary', amt: 50000, date: d(1), desc: 'Monthly salary' },
+            { type: 'income', cat: 'Freelancing', amt: 8000 + m * 1500, date: d(12), desc: 'Design project' }
         );
 
         [
@@ -1154,37 +1370,27 @@ function demo() {
             ['Entertainment', 1800 + m * 400, 18],
             ['Education', 3000, 7],
             ['Health', 1200, 20]
-        ].forEach(([cat, amt, day]) => {
-
-            S.tx.push({
-                id: uid(),
-                type: 'expense',
-                cat,
-                amt: r(amt),
-                date: d(day),
-                method: 'UPI',
-                desc: cat + ' spending'
-            });
-        });
+        ].forEach(([cat, amt, day]) => samples.push({
+            type: 'expense', cat, amt, date: d(day), method: 'UPI', desc: cat + ' spending'
+        }));
     }
 
-    S.tx = S.tx.filter(t =>
+    const currentSamples = samples.filter(t =>
         t.date <= today() || t.date.slice(0, 7) !== mKey()
     );
+    await Promise.all(currentSamples.map(t => apiRequest('/transactions/add', {
+        method: 'POST',
+        data: transactionToApi(t)
+    })));
 
     S.budget = {
         monthly: 30000,
-        cats: {
-            Food: 5000,
-            Shopping: 5000,
-            Entertainment: 2000
-        }
+        cats: { Food: 5000, Shopping: 5000, Entertainment: 2000 }
     };
-
     save();
+    await loadTransactions();
     render();
-
-    toast('Demo data loaded');
+    toast('Demo data saved to your account');
 }
 
 function csv() {
@@ -1262,15 +1468,27 @@ document.addEventListener('click', e => {
 
         del: () => confirmBox(
             'Delete this transaction?',
-            () => {
-                S.tx = S.tx.filter(t => t.id !== id);
-
-                save();
+            async () => {
+                await apiRequest(`/transactions/${encodeURIComponent(id)}`, {
+                    method: 'DELETE'
+                });
+                await loadTransactions();
                 render();
-
+                if (tx?.type === 'expense') budgetAlert(tx.cat);
                 toast('Deleted');
             }
         ),
+
+        logout,
+
+        reload: async () => {
+            try {
+                await loadTransactions();
+                render();
+            } catch (error) {
+                toast(error.message, 'error');
+            }
+        },
 
         setbudget() {
 
@@ -1372,14 +1590,25 @@ document.addEventListener('click', e => {
 
                     confirmBox(
                         'Replace current data with this backup?',
-                        () => {
+                        async () => {
+                            const previous = [...S.tx];
+                            const imported = d.tx.map(transactionToApi);
 
-                            S = Object.assign(load(), d);
+                            await Promise.all(imported.map(data => apiRequest('/transactions/add', {
+                                method: 'POST',
+                                data
+                            })));
+                            await Promise.all(previous.map(transaction => apiRequest(
+                                `/transactions/${encodeURIComponent(transaction.id)}`,
+                                { method: 'DELETE' }
+                            )));
 
+                            S = Object.assign(load(AUTH.user.id), d);
+                            S.tx = [];
+                            await loadTransactions();
                             save();
                             render();
-
-                            toast('Data restored');
+                            toast('Data restored to your account');
                         }
                     );
 
@@ -1394,9 +1623,13 @@ document.addEventListener('click', e => {
 
         clear: () => confirmBox(
             'This permanently deletes all transactions, budgets and goals.',
-            () => {
+            async () => {
+                await Promise.all(S.tx.map(transaction => apiRequest(
+                    `/transactions/${encodeURIComponent(transaction.id)}`,
+                    { method: 'DELETE' }
+                )));
 
-                S = Object.assign(load(), {
+                S = Object.assign(S, {
                     tx: [],
                     goals: [],
                     budget: {
@@ -1413,7 +1646,9 @@ document.addEventListener('click', e => {
         )
     };
 
-    A[act]?.();
+    Promise.resolve().then(() => A[act]?.()).catch(error => {
+        toast(error.message || 'Something went wrong. Please try again.', 'error');
+    });
 });
 
 function goalForm(id) {
@@ -1496,4 +1731,5 @@ document.addEventListener('keydown', e => {
     }
 });
 
-render();
+setAuthTab('login');
+showAuth();

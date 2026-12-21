@@ -3,12 +3,38 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="expensio-api-base" content="">
 <title>EXPENSIO – Smart Expense Manager</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden>
+  <div class="auth-card glass">
+    <div class="brand auth-brand"><i class="fa-solid fa-wallet"></i> EXPENSIO</div>
+    <h1 id="auth-title">Your money, in view.</h1>
+    <p class="auth-copy">Sign in to manage your income and expenses.</p>
+    <div class="auth-tabs" role="tablist" aria-label="Account access">
+      <button class="auth-tab active" type="button" data-auth-tab="login">Login</button>
+      <button class="auth-tab" type="button" data-auth-tab="register">Create account</button>
+    </div>
+    <form id="login-form" class="auth-form">
+      <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label>
+      <p class="auth-error" id="login-error" role="alert"></p>
+      <button class="btn pri auth-submit" type="submit">Login</button>
+    </form>
+    <form id="register-form" class="auth-form" hidden>
+      <label>Name<input name="name" type="text" autocomplete="name" required maxlength="80"></label>
+      <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label>
+      <p class="auth-error" id="register-error" role="alert"></p>
+      <button class="btn pri auth-submit" type="submit">Create account</button>
+    </form>
+    <p class="auth-note">Your session stays in this tab. Sign in again after a page refresh.</p>
+  </div>
+</section>
 <aside id="sidebar">
   <div class="brand"><i class="fa-solid fa-wallet"></i> EXPENSIO</div>
   <nav id="nav"></nav>
@@ -18,7 +44,7 @@
   <header class="top">
     <button class="icon-btn menu-btn" data-act="menu" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
     <h1 id="title">Dashboard</h1>
-    <div class="top-actions"><button class="btn theme-toggle" id="theme-toggle" data-act="theme" type="button" aria-label="Switch to light mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">&#127769;</span><span class="theme-label">Dark Mode</span></button>
+    <div class="top-actions"><span id="user-label" class="user-label"></span><button class="btn" data-act="logout" type="button">Log out</button><button class="btn theme-toggle" id="theme-toggle" data-act="theme" type="button" aria-label="Switch to light mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">&#127769;</span><span class="theme-label">Dark Mode</span></button>
       <button class="btn" data-act="add" data-type="income"><i class="fa-solid fa-plus"></i> Income</button>
       <button class="btn pri" data-act="add" data-type="expense"><i class="fa-solid fa-plus"></i> Expense</button>
     </div>

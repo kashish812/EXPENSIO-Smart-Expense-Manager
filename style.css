@@ -32,6 +32,10 @@ body[data-theme="light"] {
     box-sizing: border-box;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 body {
     font-family: 'Plus Jakarta Sans', Arial, sans-serif;
     color: var(--text);
@@ -419,6 +423,99 @@ label {
     z-index: 99;
     display: grid;
     gap: 8px;
+}
+
+.auth-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    overflow-y: auto;
+    padding: 24px;
+    background: linear-gradient(135deg, var(--bg1), var(--bg2));
+}
+
+.auth-card {
+    width: min(100%, 440px);
+    padding: 28px;
+}
+
+.auth-brand {
+    margin: 0 0 24px;
+}
+
+.auth-card h1 {
+    font-size: 1.55rem;
+}
+
+.auth-copy,
+.auth-note {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin-top: 7px;
+}
+
+.auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 5px;
+    margin: 22px 0 18px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.auth-tab {
+    padding: 9px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--muted);
+    background: transparent;
+}
+
+.auth-tab.active {
+    color: #fff;
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+}
+
+.auth-form {
+    display: grid;
+    gap: 12px;
+}
+
+.auth-submit {
+    width: 100%;
+    margin-top: 4px;
+}
+
+.auth-error {
+    min-height: 1em;
+    margin: 0;
+    color: var(--red);
+    font-size: 0.84rem;
+}
+
+.auth-note {
+    margin-top: 18px;
+    font-size: 0.78rem;
+}
+
+.user-label {
+    align-self: center;
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.loading-state {
+    padding: 36px;
+    text-align: center;
+    color: var(--muted);
+}
+
+.loading-state i {
+    margin-right: 8px;
+    color: var(--primary);
 }
 
 .toast {
