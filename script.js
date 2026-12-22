@@ -2,6 +2,9 @@
 
 const LEGACY_KEY = 'expensio_v1';
 const PREF_KEY = 'expensio_prefs_';
+const SNOW_KEY = 'expensio_snow_enabled';
+const THEME_KEY = 'expensio_active_theme';
+const AUTO_THEME_KEY = 'expensio_auto_theme';
 const API_BASE_URL = '/api';
 
 const INC = ['Salary', 'Freelancing', 'Business', 'Gift', 'Other'];
@@ -42,8 +45,36 @@ const VIEWS = {
     analytics: ['Analytics', 'chart-pie'],
     goals: ['Savings Goals', 'piggy-bank'],
     insights: ['Smart Insights', 'lightbulb'],
+    themes: ['Theme Center', 'palette'],
     settings: ['Settings', 'gear']
 };
+
+const SEASONAL_THEMES = [
+    { id: 'new-year', month: 'January', name: 'New Year Celebration', icon: '✨', colors: ['#f5c451', '#8a5ad6'] },
+    { id: 'valentines', month: 'February', name: "Valentine's Theme", icon: '💗', colors: ['#ff719a', '#9d315e'] },
+    { id: 'holi', month: 'March', name: 'Holi Festival', icon: '🎨', colors: ['#ec4899', '#38bdf8'] },
+    { id: 'spring', month: 'April', name: 'Spring Bloom', icon: '🌸', colors: ['#fb9cae', '#72b879'] },
+    { id: 'summer', month: 'May', name: 'Summer Vibes', icon: '☀️', colors: ['#f6a342', '#f4d35e'] },
+    { id: 'monsoon', month: 'June', name: 'Monsoon Magic', icon: '🌧️', colors: ['#4f8ebc', '#6b70b5'] },
+    { id: 'starry', month: 'July', name: 'Starry Night', icon: '🌙', colors: ['#273b80', '#805acb'] },
+    { id: 'independence', month: 'August', name: 'Independence Day', icon: '🇮🇳', colors: ['#f39242', '#258b65'] },
+    { id: 'autumn', month: 'September', name: 'Autumn Leaves', icon: '🍂', colors: ['#d77a38', '#8b493d'] },
+    { id: 'festive', month: 'October', name: 'Festive Lights', icon: '🪔', colors: ['#f3a53c', '#b64073'] },
+    { id: 'golden', month: 'November', name: 'Golden Elegance', icon: '✨', colors: ['#d5aa48', '#805b32'] },
+    { id: 'winter', month: 'December', name: 'Winter Wonderland', icon: '❄️', colors: ['#6bb9e8', '#7c6fd1'], available: true }
+];
+
+let activeSeasonalTheme = 'winter';
+let autoSeasonalTheme = false;
+try {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    activeSeasonalTheme = SEASONAL_THEMES.some(theme => theme.id === savedTheme && theme.available)
+        ? savedTheme
+        : 'winter';
+    autoSeasonalTheme = localStorage.getItem(AUTO_THEME_KEY) === 'true';
+} catch {
+    // Theme Center remains usable when browser storage is unavailable.
+}
 
 const COLORS = [
     '#8b5cf6', '#6366f1', '#22c55e', '#f59e0b',
@@ -51,6 +82,99 @@ const COLORS = [
 ];
 
 const $ = s => document.querySelector(s);
+
+let snowEnabled = false;
+try {
+    snowEnabled = localStorage.getItem(SNOW_KEY) === 'true';
+} catch {
+    // Snow remains available for preview when browser storage is unavailable.
+}
+let snowPreviewUntil = 0;
+let snowFrame = 0;
+let snowflakes = [];
+let snowCanvas = null;
+let snowContext = null;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function initSnow() {
+    snowCanvas = $('#snow-layer');
+    if (!snowCanvas) return;
+    snowContext = snowCanvas.getContext('2d');
+    if (!snowContext) return;
+    resizeSnow();
+    window.addEventListener('resize', resizeSnow, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            cancelAnimationFrame(snowFrame);
+            snowFrame = 0;
+        } else {
+            startSnow();
+        }
+    });
+    reducedMotion.addEventListener?.('change', () => {
+        if (reducedMotion.matches) stopSnow();
+        else startSnow();
+    });
+    startSnow();
+}
+
+function resizeSnow() {
+    if (!snowCanvas || !snowContext) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    snowCanvas.width = Math.round(window.innerWidth * ratio);
+    snowCanvas.height = Math.round(window.innerHeight * ratio);
+    snowContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    snowflakes = Array.from({ length: window.innerWidth < 600 ? 32 : 58 }, () => ({
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        radius: 1.5 + Math.random() * 2.4,
+        speed: 0.35 + Math.random() * 0.75,
+        drift: -0.25 + Math.random() * 0.5,
+        phase: Math.random() * Math.PI * 2
+    }));
+}
+
+function startSnow() {
+    if (snowFrame || document.hidden || reducedMotion.matches || (!snowEnabled && Date.now() >= snowPreviewUntil)) return;
+    const draw = () => {
+        snowFrame = 0;
+        if (document.hidden || reducedMotion.matches || (!snowEnabled && Date.now() >= snowPreviewUntil)) {
+            snowContext?.clearRect(0, 0, window.innerWidth, window.innerHeight);
+            return;
+        }
+        snowContext.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        snowContext.fillStyle = document.body.dataset.theme === 'light'
+            ? 'rgba(75, 86, 120, 0.62)'
+            : 'rgba(255, 255, 255, 0.88)';
+        for (const flake of snowflakes) {
+            flake.phase += 0.01;
+            flake.x += flake.drift + Math.sin(flake.phase) * 0.18;
+            flake.y += flake.speed;
+            if (flake.y > window.innerHeight + flake.radius) {
+                flake.y = -flake.radius;
+                flake.x = Math.random() * window.innerWidth;
+            }
+            if (flake.x < -4) flake.x = window.innerWidth + 4;
+            if (flake.x > window.innerWidth + 4) flake.x = -4;
+            snowContext.beginPath();
+            snowContext.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+            snowContext.fill();
+        }
+        snowFrame = requestAnimationFrame(draw);
+    };
+    snowFrame = requestAnimationFrame(draw);
+}
+
+function stopSnow() {
+    cancelAnimationFrame(snowFrame);
+    snowFrame = 0;
+    snowContext?.clearRect(0, 0, window.innerWidth, window.innerHeight);
+}
+
+function updateSnow() {
+    if (snowEnabled) startSnow();
+    else if (Date.now() >= snowPreviewUntil) stopSnow();
+}
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -1090,6 +1214,56 @@ const R = {
         `;
     },
 
+    themes() {
+        const active = SEASONAL_THEMES.find(theme => theme.id === activeSeasonalTheme) || SEASONAL_THEMES[11];
+        return `
+            <section class="theme-center-intro glass">
+                <div>
+                    <span class="theme-eyebrow">YOUR YEAR, IN COLOR</span>
+                    <h2>Find your season.</h2>
+                    <p>Seasonal looks for your money space, made to feel right all year.</p>
+                </div>
+                <div class="theme-current-chip"><span>${active.icon}</span><div><small>ACTIVE THEME</small><b>${active.name}</b></div></div>
+            </section>
+
+            <section class="theme-preferences glass">
+                <div class="grow">
+                    <b>Automatic monthly selection</b>
+                    <small>Switch themes as the seasons change. Only available themes can be applied.</small>
+                </div>
+                <button class="btn theme-auto-toggle" data-act="autotheme" aria-pressed="${autoSeasonalTheme}">
+                    <span class="theme-toggle-dot"></span> Auto ${autoSeasonalTheme ? 'ON' : 'OFF'}
+                </button>
+            </section>
+
+            <div class="theme-section-heading">
+                <div><span class="theme-eyebrow">THE COLLECTION</span><h2>Choose your atmosphere</h2></div>
+                <small>12 seasons · new themes arriving soon</small>
+            </div>
+            <div class="seasonal-theme-grid">
+                ${SEASONAL_THEMES.map(theme => `
+                    <article class="seasonal-theme-card ${theme.available ? 'available' : 'coming-soon'} ${theme.id === activeSeasonalTheme ? 'selected' : ''}"
+                        style="--theme-a:${theme.colors[0]};--theme-b:${theme.colors[1]}"
+                        ${theme.available ? '' : 'aria-disabled="true"'}>
+                        <div class="theme-preview-art"><span class="theme-orb orb-one"></span><span class="theme-orb orb-two"></span><span class="theme-spark">${theme.icon}</span>
+                            ${theme.id === 'winter' ? '<span class="theme-snow-mini">✦　·　✧　·　✦</span>' : ''}
+                        </div>
+                        <div class="theme-card-copy">
+                            <span class="theme-month">${theme.month.toUpperCase()}</span>
+                            <h3>${theme.name}</h3>
+                            <div class="theme-card-footer">
+                                ${theme.available
+                                    ? `<span class="theme-status active-status"><i class="fa-solid fa-check"></i> ${theme.id === activeSeasonalTheme ? 'Active theme' : 'Available'}</span>
+                                       <button class="btn theme-select-btn" data-act="selecttheme" data-id="${theme.id}" ${theme.id === activeSeasonalTheme ? 'disabled' : ''}>${theme.id === activeSeasonalTheme ? 'Selected' : 'Select theme'}</button>`
+                                    : '<span class="theme-status soon-status"><i class="fa-regular fa-clock"></i> Coming Soon</span>'}
+                            </div>
+                        </div>
+                    </article>
+                `).join('')}
+            </div>
+        `;
+    },
+
     settings() {
 
         return `
@@ -1101,6 +1275,17 @@ const R = {
                         <small>Switch dark or light mode</small>
                     </span>
                     <button class="btn" data-act="theme">Switch theme</button>
+                </div>
+
+                <div class="row effect-controls">
+                    <span class="grow">
+                        <b>Winter Wonderland</b>
+                        <small>Subtle snowfall across the app</small>
+                    </span>
+                    <button class="btn" data-act="snowtoggle" aria-pressed="${snowEnabled}">
+                        Effects ${snowEnabled ? 'ON' : 'OFF'}
+                    </button>
+                    <button class="btn" data-act="snowpreview">Preview</button>
                 </div>
 
                 <div class="row">
@@ -1567,6 +1752,41 @@ document.addEventListener('click', e => {
             render();
         },
 
+        snowtoggle() {
+            snowEnabled = !snowEnabled;
+            localStorage.setItem(SNOW_KEY, String(snowEnabled));
+            snowPreviewUntil = 0;
+            updateSnow();
+            render();
+        },
+
+        snowpreview() {
+            if (reducedMotion.matches) {
+                toast('Snow preview is disabled by your reduced-motion setting.', 'warn');
+                return;
+            }
+            snowPreviewUntil = Date.now() + 10000;
+            startSnow();
+            toast(snowEnabled ? 'Snowfall is already ON.' : 'Snow preview for 10 seconds');
+        },
+
+        autotheme() {
+            autoSeasonalTheme = !autoSeasonalTheme;
+            if (autoSeasonalTheme) activeSeasonalTheme = 'winter';
+            localStorage.setItem(AUTO_THEME_KEY, String(autoSeasonalTheme));
+            localStorage.setItem(THEME_KEY, activeSeasonalTheme);
+            render();
+        },
+
+        selecttheme() {
+            const selected = SEASONAL_THEMES.find(theme => theme.id === id && theme.available);
+            if (!selected) return;
+            activeSeasonalTheme = selected.id;
+            localStorage.setItem(THEME_KEY, activeSeasonalTheme);
+            render();
+            toast(`${selected.name} selected`);
+        },
+
         backup() {
             navigator.clipboard.writeText(JSON.stringify(S))
                 .then(
@@ -1731,5 +1951,6 @@ document.addEventListener('keydown', e => {
     }
 });
 
+initSnow();
 setAuthTab('login');
 showAuth();
